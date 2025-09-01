@@ -1,0 +1,188 @@
+function [Vmin,output]= Wmincon_SS(cmesh, v0, m0, Scheme, errReg, errIrreg, errRegFiner, errIrregFiner,solver)
+% Wmincon - find a constrained Willmore minimizer using subdivision method
+%  Usage
+%    [Vmin,lambda,output]= Wmincon_SS(cmesh, v0, m0, Scheme);
+%  Inputs
+%    cmesh       control mesh of a subdivision surface
+%    v0          reduced volume
+%                v0 = 1: round sphere
+%                v0 = 0: connected double sphere
+%    m0          reduced total mean curvature/4/pi
+%    Scheme      approximation scheme
+%                   'Loop', 'C2g0' (subdivision methods)
+%    errReg  tolerance of the error of W
+%    errIrreg
+%    errRegFiner
+%    errIrregFiner
+%  Outputs
+%    Vmin        computed minimizer
+%    lambda      Lagrange multipliers
+%
+%  Usage
+%    Example:
+%      cmesh = MakeTetrahedron(3);
+%      cmesh{1} = normr(cmesh{1});
+%      [Vmin,lambda]=Wmincon_SS(cmesh, 0.8, 1, 'Loop', 10^-8, 10^-8);
+%
+
+% Compute the area of the initial mesh. We will constrain the W-minimizer
+% to have the same area.
+mesh = Precompute_SS(cmesh, Scheme, errReg, errIrreg);
+% finer grid
+fmesh = Precompute_SS(cmesh, Scheme, errRegFiner, errIrregFiner);
+[W, A, ~, ~, ~, ~, ~, ~] = WAVM(mesh);
+A0 = A;
+
+if ~isempty(v0),
+    V0 =4*pi/3*(A0/4/pi)^1.5*v0;
+end
+if ~isempty(m0),
+    M0 = 4*pi*m0*(A0/4/pi)^.5;
+end
+
+% Shape input mesh into a vector
+start=cmesh{1};
+start=start(:);
+
+%% Set other minimization constraints
+
+%% Create function handles
+obj=@(change)objFun(cmesh,change);
+constfun=@(change)constFun(cmesh,change);
+output=@outputfun;
+%% Values to avoid repeated computation
+myW=[]; mygradW=[];
+myA=[]; mygradA=[]; myV=[]; mygradV=[]; myM=[]; mygradM=[];
+myW1=[]; mygradW1=[]; myA1=[]; mygradA1=[]; myV1=[]; mygradV1=[];
+mygradM1=[];myM1=[];
+
+changeLast=[];
+WLast = W;
+dimension=size(cmesh{1});
+changeJar{1,1}='change';
+changeJar{2,1}='Willmore';
+
+jarCounter=0;
+objCounter=0;
+conCounter=0;
+compCounter=0;
+errCounter=1;
+errSizeCounter=1;
+% Relative error between the W-values of the coarse grid (mesh) and fine grid (fmesh)
+errRel = zeros(1000*errSizeCounter,1);
+
+%% Compute objective and constraints
+    function [W,gradW] = objFun(cmesh,change)
+        change=reshape(change,dimension);
+        if ~isequal(change,changeLast)% Check if computation is necessary
+            objCounter=objCounter+1;
+            mesh{1,1} = change;
+            fmesh{1,1} = change;
+            [myW, myA, myV, myM, mygradW, mygradA, mygradV, mygradM] = WAVM(mesh);
+            
+            % if W is reasonbly small, then calculate the relative error
+            % and see if recompute the basis is necessary
+            if myW < 100
+                [myW1, ~, ~, ~, ~, ~, ~, ~] = WAVM(fmesh);
+                % calculate the relative error
+                if errCounter > length(errRel)
+                    % resize errRel, every time increase the size by 1000
+                    tempZeros = zeros(1000*(errSizeCounter+1),1);
+                    tempZeros(1:length(errRel)) = errRel;
+                    errRel = tempZeros;
+                    errSizeCounter = errSizeCounter + 1;
+                end
+                errRel(errCounter) = (myW-myW1)/myW1;
+                errCounter = errCounter + 1;
+                
+                % if a significant change in W, then recompute basis
+                if compCounter < 20
+                    if abs(WLast-myW)>WLast/3
+                        cmesh{1} = mesh{1,1};
+                        mesh = Precompute_SS(cmesh, Scheme, errReg, errIrreg);
+                        fmesh = Precompute_SS(cmesh, Scheme, errRegFiner, errIrregFiner);
+                        change = mesh{1,1};
+                        compCounter = compCounter + 1;
+                    end
+                end
+            end
+            changeLast = change;
+            WLast = myW;
+        end
+        W=myW;
+        gradW=mygradW(:);
+    end
+    
+    function [ce,ce_grad] = constFun(cmesh,change)
+        change=reshape(change,dimension);
+        if ~isequal(change,changeLast)% Check if computation is necessary
+            conCounter = conCounter+1;
+            mesh{1,1} = change;
+            fmesh{1,1} = change;
+            [myW, myA, myV, myM, mygradW, mygradA, mygradV, mygradM] = WAVM(mesh);
+            
+            % if W is reasonbly small, then calculate the relative error
+            % and see if recompute the basis is necessary
+            if myW < 100
+                [myW1, ~, ~, ~, ~, ~, ~, ~] = WAVM(fmesh);
+                % calculate the relative error
+                if errCounter > length(errRel)
+                    % resize errRel, every time increase the size by 1000
+                    tempZeros = zeros(1000*(errSizeCounter+1),1);
+                    tempZeros(1:length(errRel)) = errRel;
+                    errRel = tempZeros;
+                    errSizeCounter = errSizeCounter + 1;
+                end
+                errRel(errCounter) = (myW-myW1)/myW1;
+                errCounter = errCounter + 1;
+                
+                % if a significant change in W, then recompute basis
+                if compCounter < 20
+                    if abs(WLast-myW)>WLast/3
+                        cmesh{1} = mesh{1,1};
+                        mesh = Precompute_SS(cmesh, Scheme, errReg, errIrreg);
+                        fmesh = Precompute_SS(cmesh, Scheme, errRegFiner, errIrregFiner);
+                        change = mesh{1,1};
+                        compCounter = compCounter + 1;
+                    end
+                end
+                WLast = myW;
+            end            
+            changeLast = change;
+        end
+        % Now compute constraint functions
+        ce(1) = myA-A0;
+        ce_grad = mygradA(:);
+        if exist('V0','var'), ce(2) = myV-V0; ce_grad=[ce_grad,mygradV(:)]; end
+        if exist('M0','var'), ce(3) = myM-M0; ce_grad=[ce_grad,mygradM(:)]; end
+        ce = ce';
+    end
+    %% save data function (output function)
+    function halt = outputfun( iter, change, penaltyfn_parts, d,        ...
+                               get_BFGS_state_fn, H_regularized,   ...
+                               ls_evals, alpha,                    ...
+                               n_gradients, stat_vec, stat_val,    ...
+                               fallback_level)
+            change=reshape(change,dimension);
+            jarCounter=jarCounter+1;
+            if(mod(jarCounter,50)==0)
+                changeJar{1,ceil(jarCounter/50)+1}=change;
+                changeJar{2,ceil(jarCounter/50)+1}=penaltyfn_parts.f;
+                save changeJar changeJar;
+            end
+            halt=false;
+    end
+
+%% Define granso options
+opts.x0 = start;
+opts.maxit = 10000;    
+opts.halt_log_fn = output;
+nvars = length(start);
+
+%% Run minimization
+soln = granso(nvars,obj,[],constfun,opts);
+output = soln;
+
+% Reshape the output into an array
+Vmin = reshape(soln.final.x,dimension);
+end

@@ -1,0 +1,108 @@
+function [Vmin,lambda,output]= Wmincon(cmesh, v0, m0, Scheme, errReg, errIrreg)
+% Wmincon - find a constrained Willmore minimizer
+%
+%  Inputs
+%    cmesh       control mesh of a piecewise linear or subdivision surface
+%    v0          reduced volume
+%                v0 = 1: round sphere
+%                v0 = 0: connected double sphere
+%    m0          reduced total mean curvature/4/pi
+%    Scheme      approximation scheme
+%                   'Loop', 'C2g0' (subdivision methods)
+%                   'HKS', 'MDSB', 'Bobenko' (PL methods)
+%
+%  Outputs
+%    Vmin        computed minimizer
+%    lambda      Lagrange multipliers
+%
+%  Usage
+%    Example:
+%      cmesh = MakeTetrahedron(3);
+%      cmesh{1} = normr(cmesh{1});
+%      [output,lambda]=Wmincon(cmesh, 0.8, 1, 'Loop', 10^-8, 10^-8);
+%
+
+% Compute the area of the initial mesh. We will constrain the W-minimizer
+% to have the same area.
+[A0,~] = A_PL(cmesh);
+
+cmesh = Precompute_PL(cmesh);
+
+if ~isempty(v0),
+    V0 =4*pi/3*(A0/4/pi)^1.5*v0;
+end
+if ~isempty(m0),
+    M0 = 4*pi*m0*(A0/4/pi)^.5;
+end
+
+% Shape input mesh into a vector
+start=cmesh{1};
+start=start(:);
+
+%% Set other minimization constraints
+
+%% Create function handles
+eval(['WPL = @W_PL_' Scheme ';']);
+obj=@(change)objFun(cmesh,change);
+nonlinconst=@(change)nonlinconstFun(cmesh,change);
+output=@outputfun;
+%% Values to avoid repeated computation
+myW=[]; mygradW=[];
+myA=[]; mygradA=[]; myV=[]; mygradV=[]; myM=[]; mygradM=[];
+
+dimension=size(cmesh{1});
+changeJar{1,1}='change';
+changeJar{2,1}='Willmore';
+
+jarCounter=0;
+
+%% Compute objective and constraints
+    function [W,gradW] = objFun(cmesh,change)
+        change=reshape(change,dimension);
+        cmesh{1}=change;
+        [myW,mygradW] = feval(WPL,cmesh);
+        W=myW;
+        gradW=mygradW(:);
+    end
+
+    function [ce,ce_grad] = nonlinconstFun(cmesh,change)
+        change=reshape(change,dimension);
+        cmesh{1}=change;
+        % Now compute constraint functions
+        [myA, mygradA] = A_PL(cmesh); 
+        [myV, mygradV] = V_PL(cmesh);
+        ce(1) = myA-A0;
+        ce_grad = mygradA(:);
+        if exist('V0','var'), ce(2) = myV-V0; ce_grad=[ce_grad,mygradV(:)]; end
+        if exist('M0','var'), ce(3) = myM-M0; ce_grad=[ce_grad,mygradM(:)]; end
+        ce = ce';
+    end
+
+    %% save data function (output function)
+    function halt = outputfun( iter, change, penaltyfn_parts, d,        ...
+                               get_BFGS_state_fn, H_regularized,   ...
+                               ls_evals, alpha,                    ...
+                               n_gradients, stat_vec, stat_val,    ...
+                               fallback_level)
+            change=reshape(change,dimension);
+            jarCounter=jarCounter+1;
+            if(mod(jarCounter,50)==0)
+                changeJar{1,ceil(jarCounter/50)+1}=change;
+                changeJar{2,ceil(jarCounter/50)+1}=penaltyfn_parts.f;
+                save changeJar changeJar;
+            end
+            halt=false;
+    end
+
+%% Define granso options
+opts.x0 = start;
+opts.maxit = 100000;    
+opts.halt_log_fn = output;
+nvars = length(start);
+
+%% Run minimization
+soln = granso(nvars,obj,[],nonlinconst,opts);
+
+% Reshape the output into an array
+Vmin = reshape(soln.final.x,dimension);
+end
